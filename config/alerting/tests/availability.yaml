@@ -1,0 +1,153 @@
+# Unit tests for ../rules/availability.yaml. Run from the repo root:
+#   docker run --rm -v "$PWD/config/alerting:/cfg:ro" -w /cfg/tests \
+#     victoriametrics/vmalert-tool:v1.143.0 unittest --files='/cfg/tests/*.yaml'
+rule_files:
+  - ../rules/availability.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # TargetDown: one target goes down at minute 2 and comes back at minute 12.
+  - name: TargetDown waits for its `for:`, fires, then resolves
+    interval: 1m
+    input_series:
+      - series: 'up{job="supabase-auth", service="supabase-auth"}'
+        values: '1 1 0x9 1x10'
+      - series: 'up{job="supabase-rest", service="supabase-rest"}'
+        values: '1x21'
+    alert_rule_test:
+      # Down for 3 minutes: still inside `for: 5m`.
+      - eval_time: 5m
+        alertname: TargetDown
+        groupname: availability
+        exp_alerts: []
+      # Down for 8 minutes: fires, and only for the target that is down.
+      - eval_time: 10m
+        alertname: TargetDown
+        groupname: availability
+        exp_alerts:
+          - exp_labels:
+              alertgroup: availability
+              severity: critical
+              job: supabase-auth
+              service: supabase-auth
+            exp_annotations:
+              summary: "supabase-auth is not answering its metrics scrape"
+      # Back up since minute 12.
+      - eval_time: 15m
+        alertname: TargetDown
+        groupname: availability
+        exp_alerts: []
+
+  # TargetAbsent: a target at up = 0 still has a series, so only the job
+  # with no series at all is reported.
+  - name: TargetAbsent names the one job with no up series
+    interval: 1m
+    input_series:
+      - series: 'up{job="supabase-envoy"}'
+        values: '1x15'
+      - series: 'up{job="supabase-rest"}'
+        values: '0x15'
+      - series: 'up{job="supabase-realtime"}'
+        values: '1x15'
+      - series: 'up{job="supabase-supavisor"}'
+        values: '1x15'
+      - series: 'up{job="supabase-postgres"}'
+        values: '1x15'
+      - series: 'up{job="supabase-imgproxy"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TargetAbsent
+        groupname: availability
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: TargetAbsent
+        groupname: availability
+        exp_alerts:
+          - exp_labels:
+              alertgroup: availability
+              severity: critical
+              job: supabase-auth
+            exp_annotations:
+              summary: "No up series for supabase-auth"
+
+  - name: TargetAbsent stays quiet when every job reports
+    interval: 1m
+    input_series:
+      - series: 'up{job="supabase-envoy"}'
+        values: '1x15'
+      - series: 'up{job="supabase-auth"}'
+        values: '1x15'
+      - series: 'up{job="supabase-rest"}'
+        values: '1x15'
+      - series: 'up{job="supabase-realtime"}'
+        values: '1x15'
+      - series: 'up{job="supabase-supavisor"}'
+        values: '1x15'
+      - series: 'up{job="supabase-postgres"}'
+        values: '1x15'
+      - series: 'up{job="supabase-imgproxy"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TargetAbsent
+        groupname: availability
+        exp_alerts: []
+
+  - name: StorageMetricsAbsent fires when Storage pushes nothing
+    interval: 1m
+    input_series:
+      - series: 'up{job="supabase-auth"}'
+        values: '1x20'
+    alert_rule_test:
+      # Inside `for: 10m`.
+      - eval_time: 8m
+        alertname: StorageMetricsAbsent
+        groupname: availability
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: StorageMetricsAbsent
+        groupname: availability
+        exp_alerts:
+          - exp_labels:
+              alertgroup: availability
+              severity: warning
+              job: storage_api
+              service: supabase-storage
+            exp_annotations:
+              summary: "Storage has stopped pushing metrics"
+
+  - name: StorageMetricsAbsent stays quiet while Storage pushes
+    interval: 1m
+    input_series:
+      - series: 'storage_api_upload_started_total{job="storage_api"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: StorageMetricsAbsent
+        groupname: availability
+        exp_alerts: []
+
+  # vmalert writes ALERTS and ALERTS_FOR_STATE with the alert's own labels,
+  # job="storage_api" included. Those must not count as Storage metrics, or
+  # the alert resolves itself one evaluation after it starts.
+  - name: StorageMetricsAbsent ignores its own ALERTS series
+    interval: 1m
+    input_series:
+      - series: 'ALERTS{alertname="StorageMetricsAbsent", alertstate="pending", job="storage_api"}'
+        values: '1x20'
+      - series: 'ALERTS_FOR_STATE{alertname="StorageMetricsAbsent", job="storage_api"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: StorageMetricsAbsent
+        groupname: availability
+        exp_alerts:
+          - exp_labels:
+              alertgroup: availability
+              severity: warning
+              job: storage_api
+              service: supabase-storage
+            exp_annotations:
+              summary: "Storage has stopped pushing metrics"

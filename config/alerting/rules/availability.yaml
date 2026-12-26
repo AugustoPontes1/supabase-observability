@@ -1,0 +1,39 @@
+groups:
+  - name: availability
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} is not answering its metrics scrape"
+
+      # With the collector above its memory limit the series disappear,
+      # instead of reporting up = 0 (docs/metrics/known-limitations.md).
+      - alert: TargetAbsent
+        expr: |
+          absent(up{job="supabase-envoy"})
+          or absent(up{job="supabase-auth"})
+          or absent(up{job="supabase-rest"})
+          or absent(up{job="supabase-realtime"})
+          or absent(up{job="supabase-supavisor"})
+          or absent(up{job="supabase-postgres"})
+          or absent(up{job="supabase-imgproxy"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No up series for {{ $labels.job }}"
+
+      # Storage pushes over OTLP, so it has no `up` series. The ALERTS
+      # series vmalert writes for this alert carry job="storage_api" too,
+      # and are left out so the alert doesn't resolve itself.
+      - alert: StorageMetricsAbsent
+        expr: absent({job="storage_api", __name__!~"ALERTS.*"})
+        for: 10m
+        labels:
+          severity: warning
+          service: supabase-storage
+        annotations:
+          summary: "Storage has stopped pushing metrics"

@@ -1,0 +1,47 @@
+name: supabase-observability-alerting
+
+services:
+
+  vmalert:
+    image: victoriametrics/vmalert:v1.143.0
+    container_name: supabase-observability-vmalert
+    restart: unless-stopped
+    command:
+      - "-rule=/etc/vmalert/rules/*.yaml"
+      - "-datasource.url=http://victoriametrics:8428"
+      - "-notifier.url=http://alertmanager:9093"
+      # Write and read back alert state, so a restart doesn't reset `for:`.
+      - "-remoteWrite.url=http://victoriametrics:8428"
+      - "-remoteRead.url=http://victoriametrics:8428"
+      - "-evaluationInterval=1m"
+      - "-external.url=http://127.0.0.1:8880"
+    ports:
+      - "127.0.0.1:8880:8880"
+    volumes:
+      - ./config/alerting/rules:/etc/vmalert/rules:ro
+    networks:
+      - supabase-observability
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: supabase-observability-alertmanager
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yaml"
+      - "--storage.path=/alertmanager"
+      - "--web.external-url=http://127.0.0.1:9093"
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./config/alerting/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
+      - alertmanager_data:/alertmanager
+    networks:
+      supabase-observability:
+        aliases: [alertmanager]
+
+networks:
+  supabase-observability:
+    external: true
+
+volumes:
+  alertmanager_data:

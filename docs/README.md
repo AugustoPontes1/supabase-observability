@@ -74,13 +74,13 @@ make up-metrics   # if you run metrics
 
 This stack binds ports on localhost only: `9428` for VictoriaLogs or `3100`
 for Loki, depending on which log backend you choose, `8428` for
-VictoriaMetrics, and `3000` for Grafana. None should conflict with anything
-Supabase itself uses. If something on your machine already uses `3000`, set
+VictoriaMetrics, `3000` for Grafana, and `8880` and `9093` for vmalert and
+Alertmanager. None should conflict with anything Supabase itself uses. If something on your machine already uses `3000`, set
 `GRAFANA_PORT` in `.env`.
 
-Logs, metrics, and Grafana are separate Compose projects
-(`supabase-observability-logs`, `supabase-observability-metrics`, and
-`supabase-observability-dashboards`). If
+Logs, metrics, Grafana, and alerting are separate Compose projects
+(`supabase-observability-logs`, `supabase-observability-metrics`,
+`supabase-observability-dashboards`, and `supabase-observability-alerting`). If
 `COMPOSE_PROJECT_NAME` is set in your shell, Compose uses it instead of the
 `name:` in these files, and all of them end up in one project - see
 [Compose's project name precedence](https://docs.docker.com/compose/how-tos/project-name/).
@@ -242,12 +242,36 @@ Worth knowing:
 - To start Grafana over, including its login, run
   `docker compose -f docker-compose.o11y-dashboards.yml down -v`.
 
+## Start alerting
+
+Alerting reads the metrics store, so start [metrics](#start-metrics) first.
+
+```bash
+make up-alerting
+```
+
+vmalert checks seven rules once a minute: a service that stopped answering,
+gateway 5xx responses, and Postgres connections, transactions and
+replication slots. Open `http://127.0.0.1:8880/vmalert/groups` to see the
+rules, and `http://127.0.0.1:9093` for the alerts that fired.
+
+Worth knowing:
+
+- **No notification is sent yet.** Alerts show in Alertmanager's UI and
+  nowhere else.
+- A rule waits before it fires - five or ten minutes, depending on the rule.
+  Until then its alert shows as pending in vmalert and not in Alertmanager.
+
+Full walkthrough, including what each alert means:
+[alerting/README.md](alerting/README.md)
+
 ## Stopping
 
 ```bash
 make down-logs
 make down-metrics
 make down-dashboards
+make down-alerting
 ```
 
 Each stops its Compose project and keeps what's already stored. To also delete
@@ -309,6 +333,14 @@ plugin installed:
 | --- | --- | --- |
 | `supabase-observability-grafana` | 0.55% | 102.2MiB |
 
+vmalert and Alertmanager are two more containers, measured the same way with
+seven rules loaded:
+
+| Container | CPU | Memory |
+| --- | --- | --- |
+| `supabase-observability-vmalert` | 0.18% | 20.7MiB |
+| `supabase-observability-alertmanager` | 0.09% | 26.6MiB |
+
 ## Other documents
 
 | Document | Read it when |
@@ -326,4 +358,5 @@ plugin installed:
 | [dashboards/README.md](dashboards/README.md) | You opened a dashboard, or an Overview panel turned red |
 | [dashboards/studio-alignment.md](dashboards/studio-alignment.md) | You want to compare the dashboards with Supabase Studio |
 | [dashboards/known-limitations.md](dashboards/known-limitations.md) | You want to know which Studio charts the dashboards leave out, or which numbers they work out differently from Studio's |
+| [alerting/README.md](alerting/README.md) | Starting alerting, an alert fired, or you want to change a rule |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | You're opening a PR |

@@ -1,0 +1,18 @@
+groups:
+  - name: gateway
+    rules:
+      - alert: ApiServerErrors
+        # The parentheses matter: without them `> 1` binds to the request
+        # count on the last line, and the alert fires on any traffic.
+        expr: |
+          (
+            100 * (sum(increase(envoy_http_downstream_rq_xx_total{envoy_http_conn_manager_prefix="ingress_http",envoy_response_code_class="5"}[1h])) or vector(0))
+              / sum(increase(envoy_http_downstream_rq_total{envoy_http_conn_manager_prefix="ingress_http"}[1h]))
+            and on() sum(increase(envoy_http_downstream_rq_total{envoy_http_conn_manager_prefix="ingress_http"}[1h])) >= 100
+          ) > 1
+        for: 5m
+        labels:
+          severity: critical
+          service: supabase-envoy
+        annotations:
+          summary: "{{ $value | printf \"%.1f\" }}% of API requests returned 5xx in the last hour"

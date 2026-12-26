@@ -9,6 +9,9 @@ starting anything sizeable. Small fixes are welcome without one.
   overrides and runtime mechanisms only.
 - Verify parser behavior against real captured log lines in `vector vrl`
   before claiming it works.
+- Every alerting rule needs a unit test in `config/alerting/tests/`: one
+  case where it fires and one where it stays quiet. A rule that mirrors an
+  Overview panel keeps that panel's threshold.
 
 Working on the pipeline itself and need `vector top`/`vrl`/`tap`? See
 [docs/logs/debugging.md](docs/logs/debugging.md).
@@ -29,12 +32,21 @@ docker run --rm \
   otel/opentelemetry-collector-contrib:0.153.0 \
   validate --config=/etc/otel/base.yaml --config=/etc/otel/backend.yaml
 scripts/check-dashboards.sh
+docker run --rm -v "$PWD/config/alerting/rules:/rules:ro" \
+  victoriametrics/vmalert:v1.143.0 -dryRun -rule='/rules/*.yaml'
+docker run --rm -v "$PWD/config/alerting:/cfg:ro" --entrypoint amtool \
+  prom/alertmanager:v0.28.1 check-config /cfg/alertmanager.yaml
+docker run --rm -v "$PWD/config/alerting:/cfg:ro" -w /cfg/tests \
+  victoriametrics/vmalert-tool:v1.143.0 unittest --files='/cfg/tests/*.yaml'
 make verify-logs
 ```
 
 `touch jwt` keeps Docker from creating a directory at that path when the
 file does not exist yet. CI runs the same validate command on every
 metrics backend.
+
+The three alerting commands need only Docker: no Supabase and none of this
+project's stacks have to be running.
 
 Group commits by feature, not by file.
 

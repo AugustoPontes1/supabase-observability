@@ -1,0 +1,159 @@
+# Unit tests for ../rules/database.yaml.
+rule_files:
+  - ../rules/database.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # The rule adds up every client backend, whichever role or state it is in.
+  - name: ConnectionPressure fires above 80% of max_connections
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_count{backend_type="client backend", usename="authenticator", state="active"}'
+        values: '50x15'
+      - series: 'pg_stat_activity_count{backend_type="client backend", usename="postgres", state="idle"}'
+        values: '31x15'
+      - series: 'pg_settings_max_connections'
+        values: '100x15'
+    alert_rule_test:
+      # Inside `for: 5m`.
+      - eval_time: 3m
+        alertname: ConnectionPressure
+        groupname: database
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ConnectionPressure
+        groupname: database
+        exp_alerts:
+          - exp_labels:
+              alertgroup: database
+              severity: warning
+              service: supabase-db
+            exp_annotations:
+              summary: "81% of max_connections in use"
+
+  - name: ConnectionPressure stays quiet at 79%
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_count{backend_type="client backend", usename="authenticator", state="active"}'
+        values: '79x15'
+      - series: 'pg_settings_max_connections'
+        values: '100x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConnectionPressure
+        groupname: database
+        exp_alerts: []
+
+  # Background workers and the like are not client connections.
+  - name: ConnectionPressure only counts client backends
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_count{backend_type="client backend", usename="authenticator", state="active"}'
+        values: '10x15'
+      - series: 'pg_stat_activity_count{backend_type="autovacuum worker", usename="", state="active"}'
+        values: '90x15'
+      - series: 'pg_settings_max_connections'
+        values: '100x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConnectionPressure
+        groupname: database
+        exp_alerts: []
+
+  - name: LongOpenTransaction fires above 30s
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_max_tx_duration{state="idle in transaction", usename="authenticator"}'
+        values: '31x15'
+      - series: 'pg_stat_activity_max_tx_duration{state="active", usename="postgres"}'
+        values: '2x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LongOpenTransaction
+        groupname: database
+        exp_alerts:
+          - exp_labels:
+              alertgroup: database
+              severity: warning
+              service: supabase-db
+            exp_annotations:
+              summary: "A transaction has been open for 31s"
+
+  - name: LongOpenTransaction stays quiet at 29s
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_max_tx_duration{state="active", usename="postgres"}'
+        values: '29x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LongOpenTransaction
+        groupname: database
+        exp_alerts: []
+
+  # Over the threshold for 3 minutes, then back under: shorter than `for: 5m`.
+  - name: LongOpenTransaction ignores a short spike
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_max_tx_duration{state="active", usename="postgres"}'
+        values: '1 1 60 60 60 1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: LongOpenTransaction
+        groupname: database
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LongOpenTransaction
+        groupname: database
+        exp_alerts: []
+
+  # A session that is only idle holds no transaction open.
+  - name: LongOpenTransaction ignores idle sessions
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_max_tx_duration{state="idle", usename="postgres"}'
+        values: '900x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LongOpenTransaction
+        groupname: database
+        exp_alerts: []
+
+  - name: InactiveReplicationSlot names the inactive slot
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_slots_slot_is_active{slot_name="realtime_slot", slot_type="logical"}'
+        values: '1x20'
+      - series: 'pg_replication_slots_slot_is_active{slot_name="old_slot", slot_type="logical"}'
+        values: '0x20'
+    alert_rule_test:
+      # Inside `for: 10m`.
+      - eval_time: 8m
+        alertname: InactiveReplicationSlot
+        groupname: database
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: InactiveReplicationSlot
+        groupname: database
+        exp_alerts:
+          - exp_labels:
+              alertgroup: database
+              severity: warning
+              service: supabase-db
+              slot_name: old_slot
+              slot_type: logical
+            exp_annotations:
+              summary: "Replication slot old_slot is inactive"
+
+  # max_over_time over 5m: a slot that was active at any point in the last
+  # 5 minutes does not count as inactive.
+  - name: InactiveReplicationSlot ignores a slot that keeps reconnecting
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_slots_slot_is_active{slot_name="realtime_slot", slot_type="logical"}'
+        values: '0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: InactiveReplicationSlot
+        groupname: database
+        exp_alerts: []

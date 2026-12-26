@@ -47,6 +47,15 @@ jobs:
           done
       - name: Dashboard queries
         run: scripts/check-dashboards.sh
+      - name: Compose config, alerting rules and rule tests
+        run: |
+          docker compose -f docker-compose.o11y-alerting.yml config -q
+          docker run --rm -v "$PWD/config/alerting/rules:/rules:ro" \
+            victoriametrics/vmalert:v1.143.0 -dryRun -rule='/rules/*.yaml'
+          docker run --rm -v "$PWD/config/alerting:/cfg:ro" --entrypoint amtool \
+            prom/alertmanager:v0.28.1 check-config /cfg/alertmanager.yaml
+          docker run --rm -v "$PWD/config/alerting:/cfg:ro" -w /cfg/tests \
+            victoriametrics/vmalert-tool:v1.143.0 unittest --files='/cfg/tests/*.yaml'
       - name: Grafana datasources and dashboards, each log backend
         run: |
           make network
